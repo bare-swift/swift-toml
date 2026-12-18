@@ -33,7 +33,7 @@ extension TOMLValue {
     }
 
     /// Build a `.datetime` value from a `Time.Calendar`. The calendar's
-    /// fields and offset are serialized via ``Time/RFC3339/serialize(_:)``.
+    /// fields and offset are serialized via `Time.RFC3339.serialize(_:)` (swift-time).
     public static func datetime(from calendar: Time.Calendar) -> TOMLValue {
         .datetime(Time.RFC3339.serialize(calendar))
     }
