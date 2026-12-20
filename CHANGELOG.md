@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-20
 
 ### Security
 - `TOML.parse` limits nesting to `TOML.defaultMaxDepth` (128) tables and arrays around any value (RFC-0055). Table-header segments, dotted-key segments, arrays of tables, inline arrays and inline tables each count as one level. Before, 200,000 levels of `[[[…]]]` or `{b = {b = …}}`, a 200,000-segment table header or dotted key, or a 200,000-segment `[[a.a.…]]` crashed the process with a stack overflow, and a long dotted key inside an inline table ran out of memory. Deeper input now throws `TOMLError.nestingTooDeep(line:)`.
