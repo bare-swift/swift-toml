@@ -22,10 +22,15 @@
 /// inline tables. The parser is intentionally written in a flat,
 /// procedural style so each TOML production maps to a named function.
 enum Parser {
-    static func parse(_ input: String) throws(TOMLError) -> TOMLValue {
-        var ctx = ParserContext(input: input)
+    /// Nesting depth counts every table and array between the root table and
+    /// a value (RFC-0055): table-header segments, dotted-key segments, arrays
+    /// of tables, inline arrays and inline tables. The root is depth 0, and a
+    /// container deeper than `maxDepth` throws ``TOMLError/nestingTooDeep(line:)``.
+    static func parse(_ input: String, maxDepth: Int) throws(TOMLError) -> TOMLValue {
+        var ctx = ParserContext(input: input, maxDepth: maxDepth)
         let root = TableNode()
         var current = root
+        var currentDepth = 0
         var explicitTables: Set<ObjectIdentifier> = []
 
         while true {
@@ -37,20 +42,29 @@ enum Parser {
                 if ctx.peek(offset: 1) == "[" {
                     ctx.advance(2)
                     let path = try ctx.parseKeyPath()
+                    try ctx.checkDepth(path.count + 1)
                     try ctx.expect("]")
                     try ctx.expect("]")
-                    current = try navigateToArrayElement(root: root, path: path, line: ctx.line)
+                    (current, currentDepth) = try navigateToArrayElement(root: root, path: path, line: ctx.line)
+                    try ctx.checkDepth(currentDepth)
                 } else {
                     ctx.advance(1)
                     let path = try ctx.parseKeyPath()
+                    try ctx.checkDepth(path.count)
                     try ctx.expect("]")
-                    let target = try navigateToTable(root: root, path: path, line: ctx.line, redeclareExplicit: explicitTables)
+                    let (target, depth) = try navigateToTable(
+                        root: root, path: path, line: ctx.line, redeclareExplicit: explicitTables)
+                    try ctx.checkDepth(depth)
                     explicitTables.insert(ObjectIdentifier(target))
                     current = target
+                    currentDepth = depth
                 }
                 try ctx.consumeRestOfLine()
             } else {
                 let path = try ctx.parseKeyPath()
+                // Dotted-key segments before the last one are tables.
+                ctx.depth = currentDepth + path.count - 1
+                try ctx.checkDepth(ctx.depth)
                 ctx.skipInlineWhitespace()
                 try ctx.expect("=")
                 ctx.skipInlineWhitespace()
@@ -70,9 +84,11 @@ enum Parser {
         path: [String],
         line: Int,
         redeclareExplicit: Set<ObjectIdentifier>
-    ) throws(TOMLError) -> TableNode {
+    ) throws(TOMLError) -> (TableNode, depth: Int) {
         var node = root
+        var depth = 0
         for (i, segment) in path.enumerated() {
+            depth += 1
             if let existing = node.entries[segment] {
                 switch existing {
                 case .scalar:
@@ -86,6 +102,7 @@ enum Parser {
                     // Walking into the last element of an array-of-tables is allowed.
                     if let last = arr.last {
                         node = last
+                        depth += 1
                     } else {
                         throw .invalidTable(path.joined(separator: "."), line: line)
                     }
@@ -97,23 +114,25 @@ enum Parser {
                 node = new
             }
         }
-        return node
+        return (node, depth)
     }
 
     static func navigateToArrayElement(
         root: TableNode,
         path: [String],
         line: Int
-    ) throws(TOMLError) -> TableNode {
+    ) throws(TOMLError) -> (TableNode, depth: Int) {
         // Walk to the parent of the last segment.
         var node = root
+        var depth = 0
         for segment in path.dropLast() {
+            depth += 1
             if let existing = node.entries[segment] {
                 switch existing {
                 case .table(let t):
                     node = t
                 case .arrayOfTables(let arr):
-                    if let last = arr.last { node = last }
+                    if let last = arr.last { node = last; depth += 1 }
                     else { throw .invalidTable(path.joined(separator: "."), line: line) }
                 case .scalar:
                     throw .invalidTable(path.joined(separator: "."), line: line)
@@ -132,7 +151,7 @@ enum Parser {
                 let new = TableNode()
                 arr.append(new)
                 node.entries[lastSeg] = .arrayOfTables(arr)
-                return new
+                return (new, depth + 2)
             default:
                 throw .invalidTable(path.joined(separator: "."), line: line)
             }
@@ -140,7 +159,7 @@ enum Parser {
             let new = TableNode()
             node.entries[lastSeg] = .arrayOfTables([new])
             node.insertionOrder.append(lastSeg)
-            return new
+            return (new, depth + 2)
         }
     }
 
@@ -214,9 +233,18 @@ struct ParserContext {
     var cursor: Int = 0
     var line: Int = 1
     var column: Int = 1
+    /// Tables and arrays enclosing the value being parsed.
+    var depth: Int = 0
+    let maxDepth: Int
 
-    init(input: String) {
+    init(input: String, maxDepth: Int) {
         self.scalars = Array(input.unicodeScalars)
+        self.maxDepth = maxDepth
+    }
+
+    /// Throws unless a container at `depth` is within `maxDepth`.
+    func checkDepth(_ depth: Int) throws(TOMLError) {
+        guard depth <= maxDepth else { throw .nestingTooDeep(line: line) }
     }
 
     var atEnd: Bool { cursor >= scalars.count }
@@ -702,6 +730,9 @@ struct ParserContext {
     // MARK: - Inline arrays / tables
 
     mutating func parseInlineArray() throws(TOMLError) -> TOMLValue {
+        depth += 1
+        try checkDepth(depth)
+        defer { depth -= 1 }
         var items: [TOMLValue] = []
         skipWhitespaceAndNewlines()
         if peek() == "]" {
@@ -729,6 +760,10 @@ struct ParserContext {
     }
 
     mutating func parseInlineTable() throws(TOMLError) -> TOMLValue {
+        depth += 1
+        try checkDepth(depth)
+        let tableDepth = depth
+        defer { depth = tableDepth - 1 }
         var entries: [TOMLValue.Entry] = []
         skipInlineWhitespace()
         if peek() == "}" {
@@ -738,6 +773,9 @@ struct ParserContext {
         while true {
             skipInlineWhitespace()
             let key = try parseKeyPath()
+            // Dotted-key segments before the last one are tables.
+            depth = tableDepth + key.count - 1
+            try checkDepth(depth)
             skipInlineWhitespace()
             try expect("=")
             skipInlineWhitespace()

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+- `TOML.parse` limits nesting to `TOML.defaultMaxDepth` (128) tables and arrays around any value (RFC-0055). Table-header segments, dotted-key segments, arrays of tables, inline arrays and inline tables each count as one level. Before, 200,000 levels of `[[[…]]]` or `{b = {b = …}}`, a 200,000-segment table header or dotted key, or a 200,000-segment `[[a.a.…]]` crashed the process with a stack overflow, and a long dotted key inside an inline table ran out of memory. Deeper input now throws `TOMLError.nestingTooDeep(line:)`.
+
+### Added
+- `TOML.parse(_:maxDepth:)` and `TOML.defaultMaxDepth`.
+- `TOMLError.nestingTooDeep(line:)`. **Source-breaking** for an exhaustive `switch` over `TOMLError`: add the case or a `default:`. `TOMLError` is now documented as non-frozen.
+
 ### Changed
 - Minimum toolchain raised to Swift 6.4 (`swift-tools-version: 6.4`), per [RFC-0044](https://github.com/bare-swift/bare-swift/blob/main/rfcs/0044-swift-6.4-toolchain-floor.md). CI now builds and tests on Swift 6.4 on macOS and Linux. No source or API changes.
 

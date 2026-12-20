@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 // Copyright (c) 2026 The bare-swift Project Authors.
 
-/// Errors thrown by ``TOML/parse(_:)``.
+/// Errors thrown by ``TOML/parse(_:)`` and ``TOML/parse(_:maxDepth:)``.
+///
+/// This enum is not frozen: a later minor release may add cases. Include a
+/// `default:` case when you `switch` over it.
 public enum TOMLError: Error, Equatable, Sendable {
     /// Lexer or parser hit a character it didn't expect at this position.
     case unexpectedCharacter(Character, line: Int, column: Int)
@@ -29,4 +32,9 @@ public enum TOMLError: Error, Equatable, Sendable {
 
     /// Reached end of input while expecting more.
     case unexpectedEOF
+
+    /// Tables and arrays were nested deeper than the parse's `maxDepth`
+    /// (``TOML/defaultMaxDepth`` unless one was given). `line` is where the
+    /// level that crossed the limit was found.
+    case nestingTooDeep(line: Int)
 }
